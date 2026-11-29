@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import type { ProcessResult } from "../src/process.js";
 import {
     formatPreflightFailures,
@@ -172,6 +175,38 @@ describe("runPreflight", () => {
                 guidance: expect.stringContaining("Dockerfile"),
             }),
         ]);
+    });
+
+    it("refuses a run when the dockerfile resolves outside the repository", async () => {
+        const outside = await mkdtemp(join(tmpdir(), "afk-outside-"));
+
+        try {
+            await writeFile(
+                join(outside, "Dockerfile"),
+                "FROM afk-agent:base\n",
+            );
+            const dockerfile = join("..", basename(outside), "Dockerfile");
+            const repoPath = await makeRepo(
+                JSON.stringify({ validate: [], dockerfile }),
+            );
+
+            const failures = await runPreflight({
+                repoPath,
+                run: passingRun(),
+            });
+
+            expect(failures).toEqual([
+                expect.objectContaining({
+                    check: "Validation config",
+                    guidance: expect.stringContaining(
+                        resolve(repoPath, dockerfile),
+                    ),
+                }),
+            ]);
+            expect(failures[0]?.guidance).toMatch(/inside the repository/);
+        } finally {
+            await rm(outside, { recursive: true, force: true });
+        }
     });
 
     it("skips the Validation config check when it is not required (setup)", async () => {
