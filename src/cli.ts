@@ -25,6 +25,7 @@ import {
     watchSandboxLogs,
 } from "./agent/docker_runner.js";
 import { errorMessage } from "./errors.js";
+import { ensureGitignoreEntry } from "./gitignore.js";
 import { packageVersion } from "./package_info.js";
 import { formatPreflightFailures, runPreflight } from "./preflight.js";
 import {
@@ -282,6 +283,9 @@ program
             if (!(await reportPreflight(repoPath, false))) {
                 return;
             }
+
+            const root = await validateRepository(repoPath);
+            await ensureGitignoreEntry(root, ".afk/");
 
             console.log("All checks passed. Building Sandbox image...");
             await prepareSandboxImage();

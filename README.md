@@ -191,8 +191,9 @@ afk setup
 daemon, GitHub CLI authentication, and that the target path is a Git repository.
 The path defaults to the current directory; pass one (`afk setup path/to/repo`)
 to check a different clone. It reports every failure at once with what to do
-next, then builds the Sandbox image (`afk-agent:base`). It writes no
-configuration and is safe to run again.
+next, then adds `.afk/` to the target repository's `.gitignore` when missing
+(preserving any existing content) and builds the Sandbox image
+(`afk-agent:base`). It writes no other configuration and is safe to run again.
 
 To try it without a global install:
 
