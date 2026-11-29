@@ -14,6 +14,7 @@ export const DEFAULT_DOCKERFILE = fileURLToPath(
     new URL("../../Dockerfile", import.meta.url),
 );
 export const DEFAULT_TIMEOUT = 10 * 60 * 1000;
+export const DEFAULT_BUILD_TIMEOUT = 30 * 60 * 1000;
 export const DEFAULT_MEMORY = "2g";
 export const DEFAULT_CPUS = "2";
 export const DEFAULT_PIDS_LIMIT = "512";
@@ -87,7 +88,9 @@ export function parsePidsLimit(value: string): string {
 export type PrepareImageOptions = {
     imageName?: string;
     dockerfilePath?: string;
+    buildContext?: string;
     timeout?: number;
+    buildTimeout?: number;
 };
 
 export type SandboxCommandRunnerOptions = PrepareImageOptions & {
@@ -171,7 +174,8 @@ export async function prepareSandboxImage(
     const imageName = options.imageName ?? DEFAULT_IMAGE;
     const dockerfilePath = options.dockerfilePath ?? DEFAULT_DOCKERFILE;
     const timeout = options.timeout ?? DEFAULT_TIMEOUT;
-    const buildContext = path.dirname(dockerfilePath);
+    const buildTimeout = options.buildTimeout ?? DEFAULT_BUILD_TIMEOUT;
+    const buildContext = options.buildContext ?? path.dirname(dockerfilePath);
     const tracksDockerfile =
         imageName === DEFAULT_IMAGE && dockerfilePath === DEFAULT_DOCKERFILE;
     const contentHash = tracksDockerfile
@@ -222,9 +226,17 @@ export async function prepareSandboxImage(
 
     buildArgs.push(buildContext);
 
-    const build = await ChildProcess("docker", buildArgs, { timeout });
+    const build = await ChildProcess("docker", buildArgs, {
+        timeout: buildTimeout,
+    });
 
-    if (build.timedOut || build.exitCode !== 0) {
+    if (build.timedOut) {
+        throw new Error(
+            `Docker image build timed out after ${buildTimeout}ms${build.stderr ? `: ${build.stderr}` : ""}`,
+        );
+    }
+
+    if (build.exitCode !== 0) {
         throw new Error(`Docker image build failed: ${build.stderr}`);
     }
 }
@@ -312,7 +324,16 @@ export function createSandboxCommandRunner(
             return;
         }
 
-        await prepareSandboxImage({ imageName, dockerfilePath });
+        await prepareSandboxImage({
+            imageName,
+            dockerfilePath,
+            ...(options.dockerfilePath !== undefined
+                ? { buildContext: repoPath }
+                : {}),
+            ...(options.buildTimeout !== undefined
+                ? { buildTimeout: options.buildTimeout }
+                : {}),
+        });
     }
 
     function containerArgs(command: string[]): string[] {
