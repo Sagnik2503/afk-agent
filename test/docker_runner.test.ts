@@ -16,6 +16,7 @@ import {
 } from "../src/agent/docker_runner.js";
 import {
     BASE_IMAGE_LABEL,
+    DEFAULT_BUILD_TIMEOUT,
     dockerfileHash,
     sandboxRunUser,
 } from "../src/agent/sandbox.js";
@@ -147,7 +148,7 @@ describe("createDockerAgent", () => {
                 `${BASE_IMAGE_LABEL}=${hash}`,
                 path.dirname(DEFAULT_DOCKERFILE),
             ],
-            expect.anything(),
+            { timeout: DEFAULT_BUILD_TIMEOUT },
         );
     });
 
@@ -180,7 +181,7 @@ describe("createDockerAgent", () => {
                 `${BASE_IMAGE_LABEL}=${hash}`,
                 path.dirname(DEFAULT_DOCKERFILE),
             ],
-            expect.anything(),
+            { timeout: DEFAULT_BUILD_TIMEOUT },
         );
     });
 
@@ -534,9 +535,9 @@ describe("createDockerAgent", () => {
                 "custom:1",
                 "-f",
                 "/repo/docker/Dockerfile",
-                "/repo/docker",
+                "/repo",
             ],
-            { timeout: 600_000 },
+            { timeout: DEFAULT_BUILD_TIMEOUT },
         );
 
         const runArgs = mockedChildProcess.mock.calls[3]?.[1] ?? [];

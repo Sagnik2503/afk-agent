@@ -8,6 +8,7 @@ import { ChildProcess } from "../src/process.js";
 import {
     BASE_IMAGE_LABEL,
     createSandboxCommandRunner,
+    DEFAULT_BUILD_TIMEOUT,
     DEFAULT_CPUS,
     DEFAULT_DOCKERFILE,
     DEFAULT_IMAGE,
@@ -229,6 +230,65 @@ describe("createSandboxCommandRunner", () => {
             env: {},
         });
     });
+
+    it("prepares the base image from the package directory context", async () => {
+        mockedChildProcess
+            .mockResolvedValueOnce(
+                result({ exitCode: 1, stderr: "No such image" }),
+            )
+            .mockResolvedValueOnce(result());
+
+        const runner = createSandboxCommandRunner(options);
+        const hash = await dockerfileHash(DEFAULT_DOCKERFILE);
+
+        await runner.prepareImage();
+
+        expect(mockedChildProcess).toHaveBeenNthCalledWith(
+            2,
+            "docker",
+            [
+                "build",
+                "-t",
+                DEFAULT_IMAGE,
+                "-f",
+                DEFAULT_DOCKERFILE,
+                "--label",
+                `${BASE_IMAGE_LABEL}=${hash}`,
+                path.dirname(DEFAULT_DOCKERFILE),
+            ],
+            { timeout: DEFAULT_BUILD_TIMEOUT },
+        );
+    });
+
+    it("prepares a project image from the repository root context", async () => {
+        mockedChildProcess
+            .mockResolvedValueOnce(
+                result({ exitCode: 1, stderr: "No such image" }),
+            )
+            .mockResolvedValueOnce(result());
+
+        const runner = createSandboxCommandRunner({
+            ...options,
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: "/repo/.afk/Dockerfile",
+        });
+
+        await runner.prepareImage();
+
+        expect(mockedChildProcess).toHaveBeenNthCalledWith(
+            2,
+            "docker",
+            [
+                "build",
+                "-t",
+                "afk-agent:project-abc",
+                "-f",
+                "/repo/.afk/Dockerfile",
+                "/repo",
+            ],
+            { timeout: DEFAULT_BUILD_TIMEOUT },
+        );
+    });
 });
 
 describe("prepareSandboxImage", () => {
@@ -256,7 +316,7 @@ describe("prepareSandboxImage", () => {
                 `${BASE_IMAGE_LABEL}=${hash}`,
                 path.dirname(DEFAULT_DOCKERFILE),
             ],
-            expect.anything(),
+            { timeout: DEFAULT_BUILD_TIMEOUT },
         );
     });
 
@@ -302,6 +362,56 @@ describe("prepareSandboxImage", () => {
             ["image", "inspect", "afk-agent:project-abc"],
             expect.anything(),
         );
+    });
+
+    it("builds a project Dockerfile from the repository root context", async () => {
+        mockedChildProcess
+            .mockResolvedValueOnce(
+                result({ exitCode: 1, stderr: "No such image" }),
+            )
+            .mockResolvedValueOnce(result());
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: "/repo/.afk/Dockerfile",
+            buildContext: "/repo",
+        });
+
+        expect(mockedChildProcess).toHaveBeenNthCalledWith(
+            2,
+            "docker",
+            [
+                "build",
+                "-t",
+                "afk-agent:project-abc",
+                "-f",
+                "/repo/.afk/Dockerfile",
+                "/repo",
+            ],
+            { timeout: DEFAULT_BUILD_TIMEOUT },
+        );
+    });
+
+    it("reports the build timeout duration when the build times out", async () => {
+        mockedChildProcess
+            .mockResolvedValueOnce(
+                result({ exitCode: 1, stderr: "No such image" }),
+            )
+            .mockResolvedValueOnce(
+                result({
+                    exitCode: null,
+                    timedOut: true,
+                    stderr: "slow network",
+                }),
+            );
+
+        await expect(
+            prepareSandboxImage({
+                imageName: "custom:1",
+                dockerfilePath: "/repo/Dockerfile",
+                buildTimeout: 1_234,
+            }),
+        ).rejects.toThrow("timed out after 1234ms: slow network");
     });
 });
 
