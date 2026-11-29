@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import {
     loadProjectDockerfile,
     loadValidationCommands,
@@ -120,5 +121,60 @@ describe("loadProjectDockerfile", () => {
         await expect(loadProjectDockerfile(repo)).rejects.toThrow(
             /Dockerfile.*does not exist/s,
         );
+    });
+
+    it("loads a dockerfile inside a repository subdirectory", async () => {
+        const repo = await makeRepo(
+            JSON.stringify({ validate: [], dockerfile: "docker/Dockerfile" }),
+        );
+        await mkdir(join(repo, "docker"), { recursive: true });
+        await writeFile(
+            join(repo, "docker", "Dockerfile"),
+            "FROM afk-agent:base\n",
+        );
+
+        await expect(loadProjectDockerfile(repo)).resolves.toBe(
+            join(repo, "docker", "Dockerfile"),
+        );
+    });
+
+    it("refuses a dockerfile that resolves outside the repository", async () => {
+        const outside = await mkdtemp(join(tmpdir(), "afk-outside-"));
+
+        try {
+            await writeFile(
+                join(outside, "Dockerfile"),
+                "FROM afk-agent:base\n",
+            );
+            const dockerfile = join("..", basename(outside), "Dockerfile");
+            const repo = await makeRepo(
+                JSON.stringify({ validate: [], dockerfile }),
+            );
+
+            await expect(loadProjectDockerfile(repo)).rejects.toThrow(
+                /Dockerfile.*inside the repository/s,
+            );
+        } finally {
+            await rm(outside, { recursive: true, force: true });
+        }
+    });
+
+    it("refuses a dockerfile symlink that escapes the repository", async () => {
+        const outside = await mkdtemp(join(tmpdir(), "afk-outside-"));
+
+        try {
+            const outsideDockerfile = join(outside, "Dockerfile");
+            await writeFile(outsideDockerfile, "FROM afk-agent:base\n");
+            const repo = await makeRepo(
+                JSON.stringify({ validate: [], dockerfile: ".afk/Dockerfile" }),
+            );
+            await symlink(outsideDockerfile, join(repo, ".afk", "Dockerfile"));
+
+            await expect(loadProjectDockerfile(repo)).rejects.toThrow(
+                /Dockerfile.*inside the repository/s,
+            );
+        } finally {
+            await rm(outside, { recursive: true, force: true });
+        }
     });
 });
