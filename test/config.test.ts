@@ -138,6 +138,21 @@ describe("loadProjectDockerfile", () => {
         );
     });
 
+    it("loads a dockerfile inside a ..config directory", async () => {
+        const repo = await makeRepo(
+            JSON.stringify({ validate: [], dockerfile: "..config/Dockerfile" }),
+        );
+        await mkdir(join(repo, "..config"), { recursive: true });
+        await writeFile(
+            join(repo, "..config", "Dockerfile"),
+            "FROM afk-agent:base\n",
+        );
+
+        await expect(loadProjectDockerfile(repo)).resolves.toBe(
+            join(repo, "..config", "Dockerfile"),
+        );
+    });
+
     it("refuses a dockerfile that resolves outside the repository", async () => {
         const outside = await mkdtemp(join(tmpdir(), "afk-outside-"));
 

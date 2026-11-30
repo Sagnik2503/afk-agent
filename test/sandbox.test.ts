@@ -1,5 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+    access,
+    mkdir,
+    mkdtemp,
+    readFile,
+    rm,
+    stat,
+    utimes,
+    writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import path from "node:path";
@@ -231,7 +240,7 @@ describe("createSandboxCommandRunner", () => {
         });
     });
 
-    it("prepares the base image from the package directory context", async () => {
+    it("prepares the Sandbox image from the package directory context", async () => {
         mockedChildProcess
             .mockResolvedValueOnce(
                 result({ exitCode: 1, stderr: "No such image" }),
@@ -261,38 +270,48 @@ describe("createSandboxCommandRunner", () => {
     });
 
     it("prepares a project image from the repository root context", async () => {
-        mockedChildProcess
-            .mockResolvedValueOnce(
-                result({ exitCode: 1, stderr: "No such image" }),
-            )
-            .mockResolvedValueOnce(result());
+        const repo = await mkdtemp(join(tmpdir(), "afk-runner-project-"));
 
-        const runner = createSandboxCommandRunner({
-            ...options,
-            imageName: "afk-agent:project-abc",
-            dockerfilePath: "/repo/.afk/Dockerfile",
-        });
+        try {
+            await mkdir(join(repo, ".afk"), { recursive: true });
+            const dockerfile = join(repo, ".afk", "Dockerfile");
+            await writeFile(dockerfile, "FROM afk-agent:base\n");
+            mockedChildProcess
+                .mockResolvedValueOnce(
+                    result({ exitCode: 1, stderr: "No such image" }),
+                )
+                .mockResolvedValueOnce(result());
 
-        await runner.prepareImage();
+            const runner = createSandboxCommandRunner({
+                ...options,
+                repoPath: repo,
+                imageName: "afk-agent:project-abc",
+                dockerfilePath: dockerfile,
+            });
 
-        expect(mockedChildProcess).toHaveBeenNthCalledWith(
-            2,
-            "docker",
-            [
-                "build",
-                "-t",
-                "afk-agent:project-abc",
-                "-f",
-                "/repo/.afk/Dockerfile",
-                "/repo",
-            ],
-            { timeout: DEFAULT_BUILD_TIMEOUT },
-        );
+            await runner.prepareImage();
+
+            expect(mockedChildProcess).toHaveBeenNthCalledWith(
+                2,
+                "docker",
+                [
+                    "build",
+                    "-t",
+                    "afk-agent:project-abc",
+                    "-f",
+                    dockerfile,
+                    repo,
+                ],
+                { timeout: DEFAULT_BUILD_TIMEOUT },
+            );
+        } finally {
+            await rm(repo, { recursive: true, force: true });
+        }
     });
 });
 
 describe("prepareSandboxImage", () => {
-    it("builds the base image with a content-hash label when it is missing", async () => {
+    it("builds the Sandbox image with a content-hash label when it is missing", async () => {
         mockedChildProcess
             .mockResolvedValueOnce(
                 result({ exitCode: 1, stderr: "No such image" }),
@@ -331,7 +350,7 @@ describe("prepareSandboxImage", () => {
         expect(mockedChildProcess).toHaveBeenCalledTimes(1);
     });
 
-    it("rebuilds the base image when the cached hash is stale", async () => {
+    it("rebuilds the Sandbox image when the cached hash is stale", async () => {
         mockedChildProcess
             .mockResolvedValueOnce(
                 result({
@@ -350,7 +369,7 @@ describe("prepareSandboxImage", () => {
         );
     });
 
-    it("does not rebuild a non-base image that already exists", async () => {
+    it("does not rebuild a non-Sandbox image that already exists", async () => {
         await prepareSandboxImage({
             imageName: "afk-agent:project-abc",
             dockerfilePath: "/repo/.afk/Dockerfile",
@@ -365,31 +384,40 @@ describe("prepareSandboxImage", () => {
     });
 
     it("builds a project Dockerfile from the repository root context", async () => {
-        mockedChildProcess
-            .mockResolvedValueOnce(
-                result({ exitCode: 1, stderr: "No such image" }),
-            )
-            .mockResolvedValueOnce(result());
+        const repo = await mkdtemp(join(tmpdir(), "afk-prepare-project-"));
 
-        await prepareSandboxImage({
-            imageName: "afk-agent:project-abc",
-            dockerfilePath: "/repo/.afk/Dockerfile",
-            buildContext: "/repo",
-        });
+        try {
+            await mkdir(join(repo, ".afk"), { recursive: true });
+            const dockerfile = join(repo, ".afk", "Dockerfile");
+            await writeFile(dockerfile, "FROM afk-agent:base\n");
+            mockedChildProcess
+                .mockResolvedValueOnce(
+                    result({ exitCode: 1, stderr: "No such image" }),
+                )
+                .mockResolvedValueOnce(result());
 
-        expect(mockedChildProcess).toHaveBeenNthCalledWith(
-            2,
-            "docker",
-            [
-                "build",
-                "-t",
-                "afk-agent:project-abc",
-                "-f",
-                "/repo/.afk/Dockerfile",
-                "/repo",
-            ],
-            { timeout: DEFAULT_BUILD_TIMEOUT },
-        );
+            await prepareSandboxImage({
+                imageName: "afk-agent:project-abc",
+                dockerfilePath: dockerfile,
+                buildContext: repo,
+            });
+
+            expect(mockedChildProcess).toHaveBeenNthCalledWith(
+                2,
+                "docker",
+                [
+                    "build",
+                    "-t",
+                    "afk-agent:project-abc",
+                    "-f",
+                    dockerfile,
+                    repo,
+                ],
+                { timeout: DEFAULT_BUILD_TIMEOUT },
+            );
+        } finally {
+            await rm(repo, { recursive: true, force: true });
+        }
     });
 
     it("reports the build timeout duration when the build times out", async () => {
@@ -412,6 +440,148 @@ describe("prepareSandboxImage", () => {
                 buildTimeout: 1_234,
             }),
         ).rejects.toThrow("timed out after 1234ms: slow network");
+    });
+});
+
+describe("prepareSandboxImage project build ignore", () => {
+    const dirs: string[] = [];
+
+    async function makeProject(): Promise<{
+        repo: string;
+        dockerfile: string;
+    }> {
+        const repo = await mkdtemp(join(tmpdir(), "afk-ignore-"));
+        dirs.push(repo);
+        await mkdir(join(repo, ".afk"), { recursive: true });
+        const dockerfile = join(repo, ".afk", "Dockerfile");
+        await writeFile(dockerfile, "FROM afk-agent:base\n");
+        return { repo, dockerfile };
+    }
+
+    function mockBuild(): void {
+        mockedChildProcess
+            .mockResolvedValueOnce(
+                result({ exitCode: 1, stderr: "No such image" }),
+            )
+            .mockResolvedValueOnce(result());
+    }
+
+    afterEach(async () => {
+        await Promise.all(
+            dirs
+                .splice(0)
+                .map((dir) => rm(dir, { recursive: true, force: true })),
+        );
+    });
+
+    it("excludes .afk/ from the project build context", async () => {
+        const { repo, dockerfile } = await makeProject();
+        mockBuild();
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: dockerfile,
+            buildContext: repo,
+        });
+
+        await expect(
+            readFile(`${dockerfile}.dockerignore`, "utf8"),
+        ).resolves.toBe(".afk/\n");
+    });
+
+    it("preserves the repository .dockerignore in the per-Dockerfile ignore file", async () => {
+        const { repo, dockerfile } = await makeProject();
+        await writeFile(join(repo, ".dockerignore"), "node_modules\n.git\n");
+        mockBuild();
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: dockerfile,
+            buildContext: repo,
+        });
+
+        await expect(
+            readFile(`${dockerfile}.dockerignore`, "utf8"),
+        ).resolves.toBe("node_modules\n.git\n.afk/\n");
+
+        const noNewline = await makeProject();
+        await writeFile(join(noNewline.repo, ".dockerignore"), "node_modules");
+        mockBuild();
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: noNewline.dockerfile,
+            buildContext: noNewline.repo,
+        });
+
+        await expect(
+            readFile(`${noNewline.dockerfile}.dockerignore`, "utf8"),
+        ).resolves.toBe("node_modules\n.afk/\n");
+    });
+
+    it("writes no per-Dockerfile ignore file when the root .dockerignore already excludes .afk/", async () => {
+        const { repo, dockerfile } = await makeProject();
+        await writeFile(join(repo, ".dockerignore"), "node_modules\n.afk/\n");
+        mockBuild();
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: dockerfile,
+            buildContext: repo,
+        });
+
+        await expect(access(`${dockerfile}.dockerignore`)).rejects.toThrow(
+            /ENOENT/,
+        );
+
+        const bare = await makeProject();
+        await writeFile(join(bare.repo, ".dockerignore"), "  .afk  \n");
+        mockBuild();
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: bare.dockerfile,
+            buildContext: bare.repo,
+        });
+
+        await expect(access(`${bare.dockerfile}.dockerignore`)).rejects.toThrow(
+            /ENOENT/,
+        );
+    });
+
+    it("does not rewrite an unchanged per-Dockerfile ignore file", async () => {
+        const { repo, dockerfile } = await makeProject();
+        mockBuild();
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: dockerfile,
+            buildContext: repo,
+        });
+
+        const ignorePath = `${dockerfile}.dockerignore`;
+        const old = new Date("2020-01-01T00:00:00Z");
+        await utimes(ignorePath, old, old);
+        mockBuild();
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: dockerfile,
+            buildContext: repo,
+        });
+
+        const stats = await stat(ignorePath);
+        expect(stats.mtimeMs).toBe(old.getTime());
+    });
+
+    it("writes no per-Dockerfile ignore file for the Sandbox image", async () => {
+        mockBuild();
+
+        await prepareSandboxImage();
+
+        await expect(
+            access(`${DEFAULT_DOCKERFILE}.dockerignore`),
+        ).rejects.toThrow(/ENOENT/);
     });
 });
 

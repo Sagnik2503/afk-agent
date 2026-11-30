@@ -99,7 +99,8 @@ async function parseDockerfile(
 
     if (
         relativePath === "" ||
-        relativePath.startsWith("..") ||
+        relativePath === ".." ||
+        relativePath.startsWith(`..${path.sep}`) ||
         path.isAbsolute(relativePath)
     ) {
         throw new Error(
