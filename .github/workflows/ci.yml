@@ -48,7 +48,7 @@ jobs:
                   trap 'rm -rf "$tmp"' EXIT
                   npm pack --pack-destination "$tmp"
                   tarball="$(find "$tmp" -maxdepth 1 -name '*.tgz' -print -quit)"
-                  tar -tzf "$tarball" | grep -qx 'package/Dockerfile'
+                  tar -tzf "$tarball" | grep -x 'package/Dockerfile'
                   mkdir -p "$tmp/project"
                   cd "$tmp/project"
                   npm init -y
