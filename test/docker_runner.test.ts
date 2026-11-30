@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ProcessResult } from "../src/process.js";
 import { ChildProcess } from "../src/process.js";
@@ -508,45 +510,48 @@ describe("createDockerAgent", () => {
     });
 
     it("uses the override model, image, Dockerfile, and timeout", async () => {
-        const agent = createDockerAgent({
-            ...options,
-            model: "anthropic/claude",
-            imageName: "custom:1",
-            dockerfilePath: "/repo/docker/Dockerfile",
-            env: {},
-            timeout: 1_000,
-        });
+        const repo = await mkdtemp(path.join(tmpdir(), "afk-runner-override-"));
 
-        mockedChildProcess
-            .mockResolvedValueOnce(
-                result({ exitCode: 1, stderr: "No such image" }),
-            )
-            .mockResolvedValueOnce(result());
+        try {
+            await mkdir(path.join(repo, "docker"), { recursive: true });
+            const dockerfile = path.join(repo, "docker", "Dockerfile");
+            await writeFile(dockerfile, "FROM afk-agent:base\n");
+            const agent = createDockerAgent({
+                ...options,
+                repoPath: repo,
+                model: "anthropic/claude",
+                imageName: "custom:1",
+                dockerfilePath: dockerfile,
+                env: {},
+                timeout: 1_000,
+            });
 
-        await agent.prepareImage();
-        await agent.run("Fix it");
+            mockedChildProcess
+                .mockResolvedValueOnce(
+                    result({ exitCode: 1, stderr: "No such image" }),
+                )
+                .mockResolvedValueOnce(result());
 
-        expect(mockedChildProcess).toHaveBeenNthCalledWith(
-            2,
-            "docker",
-            [
-                "build",
-                "-t",
-                "custom:1",
-                "-f",
-                "/repo/docker/Dockerfile",
-                "/repo",
-            ],
-            { timeout: DEFAULT_BUILD_TIMEOUT },
-        );
+            await agent.prepareImage();
+            await agent.run("Fix it");
 
-        const runArgs = mockedChildProcess.mock.calls[3]?.[1] ?? [];
-        expect(runArgs).toContain("custom:1");
-        expect(runArgs).toContain("anthropic/claude");
-        expect(mockedChildProcess.mock.calls[3]?.[2]).toEqual({
-            timeout: 1_000,
-            env: {},
-        });
+            expect(mockedChildProcess).toHaveBeenNthCalledWith(
+                2,
+                "docker",
+                ["build", "-t", "custom:1", "-f", dockerfile, repo],
+                { timeout: DEFAULT_BUILD_TIMEOUT },
+            );
+
+            const runArgs = mockedChildProcess.mock.calls[3]?.[1] ?? [];
+            expect(runArgs).toContain("custom:1");
+            expect(runArgs).toContain("anthropic/claude");
+            expect(mockedChildProcess.mock.calls[3]?.[2]).toEqual({
+                timeout: 1_000,
+                env: {},
+            });
+        } finally {
+            await rm(repo, { recursive: true, force: true });
+        }
     });
 
     it("skips the build when a prebuilt image is supplied", async () => {

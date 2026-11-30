@@ -1,6 +1,6 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { taskWorktreePath } from "../worktree/manager.js";
 import {
@@ -218,6 +218,13 @@ export async function prepareSandboxImage(
         }
     }
 
+    if (
+        options.buildContext !== undefined &&
+        options.buildContext !== path.dirname(dockerfilePath)
+    ) {
+        await ensureProjectBuildIgnore(dockerfilePath, options.buildContext);
+    }
+
     const buildArgs = ["build", "-t", imageName, "-f", dockerfilePath];
 
     if (contentHash !== null) {
@@ -238,6 +245,51 @@ export async function prepareSandboxImage(
 
     if (build.exitCode !== 0) {
         throw new Error(`Docker image build failed: ${build.stderr}`);
+    }
+}
+
+async function ensureProjectBuildIgnore(
+    dockerfilePath: string,
+    buildContext: string,
+): Promise<void> {
+    let rootContent = "";
+
+    try {
+        rootContent = await readFile(
+            path.join(buildContext, ".dockerignore"),
+            "utf8",
+        );
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw error;
+        }
+    }
+
+    const alreadyExcluded = rootContent
+        .split("\n")
+        .some((line) => line.trim() === ".afk/" || line.trim() === ".afk");
+
+    if (alreadyExcluded) {
+        return;
+    }
+
+    const separator =
+        rootContent.length === 0 || rootContent.endsWith("\n") ? "" : "\n";
+    const desired = `${rootContent}${separator}.afk/\n`;
+    const ignorePath = `${dockerfilePath}.dockerignore`;
+
+    let existing: string | null = null;
+
+    try {
+        existing = await readFile(ignorePath, "utf8");
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw error;
+        }
+    }
+
+    if (existing !== desired) {
+        await writeFile(ignorePath, desired);
     }
 }
 
