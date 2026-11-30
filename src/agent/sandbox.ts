@@ -2,6 +2,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { readRepoFile, writeRepoFile } from "../repo-file.js";
 import { taskWorktreePath } from "../worktree/manager.js";
 import {
     ChildProcess,
@@ -14,6 +15,7 @@ export const DEFAULT_DOCKERFILE = fileURLToPath(
     new URL("../../Dockerfile", import.meta.url),
 );
 export const DEFAULT_TIMEOUT = 10 * 60 * 1000;
+export const DEFAULT_BUILD_TIMEOUT = 30 * 60 * 1000;
 export const DEFAULT_MEMORY = "2g";
 export const DEFAULT_CPUS = "2";
 export const DEFAULT_PIDS_LIMIT = "512";
@@ -87,7 +89,9 @@ export function parsePidsLimit(value: string): string {
 export type PrepareImageOptions = {
     imageName?: string;
     dockerfilePath?: string;
+    buildContext?: string;
     timeout?: number;
+    buildTimeout?: number;
 };
 
 export type SandboxCommandRunnerOptions = PrepareImageOptions & {
@@ -171,7 +175,8 @@ export async function prepareSandboxImage(
     const imageName = options.imageName ?? DEFAULT_IMAGE;
     const dockerfilePath = options.dockerfilePath ?? DEFAULT_DOCKERFILE;
     const timeout = options.timeout ?? DEFAULT_TIMEOUT;
-    const buildContext = path.dirname(dockerfilePath);
+    const buildTimeout = options.buildTimeout ?? DEFAULT_BUILD_TIMEOUT;
+    const buildContext = options.buildContext ?? path.dirname(dockerfilePath);
     const tracksDockerfile =
         imageName === DEFAULT_IMAGE && dockerfilePath === DEFAULT_DOCKERFILE;
     const contentHash = tracksDockerfile
@@ -214,6 +219,13 @@ export async function prepareSandboxImage(
         }
     }
 
+    if (
+        options.buildContext !== undefined &&
+        options.buildContext !== path.dirname(dockerfilePath)
+    ) {
+        await ensureProjectBuildIgnore(dockerfilePath, options.buildContext);
+    }
+
     const buildArgs = ["build", "-t", imageName, "-f", dockerfilePath];
 
     if (contentHash !== null) {
@@ -222,10 +234,80 @@ export async function prepareSandboxImage(
 
     buildArgs.push(buildContext);
 
-    const build = await ChildProcess("docker", buildArgs, { timeout });
+    const build = await ChildProcess("docker", buildArgs, {
+        timeout: buildTimeout,
+    });
 
-    if (build.timedOut || build.exitCode !== 0) {
+    if (build.timedOut) {
+        throw new Error(
+            `Docker image build timed out after ${buildTimeout}ms${build.stderr ? `: ${build.stderr}` : ""}`,
+        );
+    }
+
+    if (build.exitCode !== 0) {
         throw new Error(`Docker image build failed: ${build.stderr}`);
+    }
+}
+
+async function ensureProjectBuildIgnore(
+    dockerfilePath: string,
+    buildContext: string,
+): Promise<void> {
+    let rootContent = "";
+
+    try {
+        rootContent = await readRepoFile(
+            path.join(buildContext, ".dockerignore"),
+        );
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw error;
+        }
+    }
+
+    const alreadyExcluded = rootContent
+        .split("\n")
+        .some((line) => line.trim() === ".afk/" || line.trim() === ".afk");
+
+    if (alreadyExcluded) {
+        return;
+    }
+
+    const ignorePath = `${dockerfilePath}.dockerignore`;
+
+    let existing: string | null = null;
+
+    try {
+        existing = await readRepoFile(ignorePath);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw error;
+        }
+    }
+
+    const seen = new Set(rootContent.split("\n").map((line) => line.trim()));
+    const extra: string[] = [];
+
+    for (const line of (existing ?? "").split("\n")) {
+        const trimmed = line.trim();
+
+        if (trimmed !== "" && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            extra.push(line);
+        }
+    }
+
+    if (!seen.has(".afk/") && !seen.has(".afk")) {
+        extra.push(".afk/");
+    }
+
+    const separator =
+        rootContent.length === 0 || rootContent.endsWith("\n") ? "" : "\n";
+    const addition = extra.length > 0 ? `${extra.join("\n")}\n` : "";
+    const desired = `${rootContent}${separator}${addition}`;
+
+    if (existing !== desired) {
+        await writeRepoFile(ignorePath, desired);
     }
 }
 
@@ -312,7 +394,16 @@ export function createSandboxCommandRunner(
             return;
         }
 
-        await prepareSandboxImage({ imageName, dockerfilePath });
+        await prepareSandboxImage({
+            imageName,
+            dockerfilePath,
+            ...(options.dockerfilePath !== undefined
+                ? { buildContext: repoPath }
+                : {}),
+            ...(options.buildTimeout !== undefined
+                ? { buildTimeout: options.buildTimeout }
+                : {}),
+        });
     }
 
     function containerArgs(command: string[]): string[] {

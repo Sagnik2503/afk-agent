@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { Command, InvalidArgumentError } from "commander";
 import { runTask } from "./harness/orchestrator.js";
 import {
-    deriveTaskId,
     fetchGitHubIssue,
     parseIssueNumber,
     parseIssueUrl,
@@ -25,6 +24,7 @@ import {
     watchSandboxLogs,
 } from "./agent/docker_runner.js";
 import { errorMessage } from "./errors.js";
+import { ensureGitignoreEntry } from "./gitignore.js";
 import { packageVersion } from "./package_info.js";
 import { formatPreflightFailures, runPreflight } from "./preflight.js";
 import {
@@ -44,6 +44,7 @@ import {
 } from "./harness/run_record.js";
 import { formatRunDetail, formatRunList } from "./ui/status.js";
 import { stopRun } from "./harness/stop.js";
+import { resolveTaskId } from "./harness/task_id.js";
 
 function parseTimeout(value: string): number {
     const timeout = Number(value);
@@ -283,6 +284,9 @@ program
                 return;
             }
 
+            const root = await validateRepository(repoPath);
+            await ensureGitignoreEntry(root, ".afk/");
+
             console.log("All checks passed. Building Sandbox image...");
             await prepareSandboxImage();
             console.log("Sandbox image ready:", DEFAULT_IMAGE);
@@ -369,12 +373,12 @@ async function executeRun(
 
         const prompt = buildIssuePrompt(issue);
 
-        const existing = await findRunForIssue(repoPath, issue.number);
-        const taskId = backgroundChild
-            ? (process.env["AFK_TASK_ID"] ??
-              existing?.taskId ??
-              deriveTaskId(issue))
-            : (existing?.taskId ?? deriveTaskId(issue));
+        const taskId = await resolveTaskId({
+            repoPath,
+            issue,
+            backgroundChild,
+            envTaskId: process.env["AFK_TASK_ID"],
+        });
         failureTaskId = taskId;
 
         if (backgroundChild) {
@@ -413,6 +417,16 @@ async function executeRun(
         process.on("SIGTERM", onSigterm);
 
         try {
+            if (!backgroundChild) {
+                await startRunRecord({
+                    repoPath,
+                    taskId,
+                    issueId: options.issue,
+                    issueNumber: issue.number,
+                    pid: process.pid,
+                });
+            }
+
             const result = await runTask({
                 repoPath,
                 taskId,
@@ -476,21 +490,19 @@ async function executeRun(
             console.log(report.text);
             process.exitCode = report.exitCode;
 
-            if (backgroundChild) {
-                await updateRunRecord({
-                    repoPath,
-                    taskId,
-                    issueId: options.issue,
-                    issueNumber: issue.number,
-                    state: report.exitCode === 0 ? "succeeded" : "failed",
-                    phase: "finished",
-                    attempts: result.reports.length,
-                    report: result.reports.at(-1) ?? null,
-                    sync: result.sync,
-                    error: result.error,
-                    finishedAt: new Date().toISOString(),
-                });
-            }
+            await updateRunRecord({
+                repoPath,
+                taskId,
+                issueId: options.issue,
+                issueNumber: issue.number,
+                state: report.exitCode === 0 ? "succeeded" : "failed",
+                phase: "finished",
+                attempts: result.reports.length,
+                report: result.reports.at(-1) ?? null,
+                sync: result.sync,
+                error: result.error,
+                finishedAt: new Date().toISOString(),
+            });
         } finally {
             process.off("SIGINT", onSigint);
             process.off("SIGTERM", onSigterm);
@@ -499,11 +511,7 @@ async function executeRun(
     } catch (error) {
         const message = errorMessage(error);
 
-        if (
-            backgroundChild &&
-            failureRepoPath !== null &&
-            failureTaskId !== null
-        ) {
+        if (failureRepoPath !== null && failureTaskId !== null) {
             await updateRunRecord({
                 repoPath: failureRepoPath,
                 taskId: failureTaskId,

@@ -31,11 +31,12 @@ describe.skipIf(!dockerReady)("Project image Validation integration", () => {
             );
             await mkdir(join(repo, ".afk"), { recursive: true });
             dockerfile = join(repo, ".afk", "Dockerfile");
+            await writeFile(join(repo, "marker.txt"), "project\n");
             await writeFile(
                 dockerfile,
                 [
                     "FROM afk-agent:base",
-                    "RUN echo project > /home/node/afk-project-marker",
+                    "COPY marker.txt /home/node/afk-project-marker",
                     "",
                 ].join("\n"),
             );
@@ -70,6 +71,7 @@ describe.skipIf(!dockerReady)("Project image Validation integration", () => {
             await prepareSandboxImage({
                 imageName: projectImage,
                 dockerfilePath: dockerfile,
+                buildContext: repo,
             });
             await mkdir(join(repo, ".afk", "worktrees", taskId), {
                 recursive: true,

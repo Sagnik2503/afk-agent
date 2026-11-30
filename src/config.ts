@@ -1,4 +1,4 @@
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
 export type AfkConfig = {
@@ -90,6 +90,21 @@ async function parseDockerfile(
     } catch {
         throw new Error(
             `Dockerfile ${dockerfilePath} (from "dockerfile" in ${raw.configPath}) does not exist. Create it extending FROM afk-agent:base, or remove the "dockerfile" key to use the Sandbox image.`,
+        );
+    }
+
+    const repoRoot = await realpath(repoPath);
+    const realDockerfilePath = await realpath(dockerfilePath);
+    const relativePath = path.relative(repoRoot, realDockerfilePath);
+
+    if (
+        relativePath === "" ||
+        relativePath === ".." ||
+        relativePath.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relativePath)
+    ) {
+        throw new Error(
+            `Dockerfile ${dockerfilePath} (from "dockerfile" in ${raw.configPath}) must point inside the repository (${repoRoot}). Move it into the repository or remove the "dockerfile" key to use the Sandbox image.`,
         );
     }
 
