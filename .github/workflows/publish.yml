@@ -20,7 +20,7 @@ jobs:
             - name: Setup Node.js
               uses: actions/setup-node@v4
               with:
-                  node-version: 22
+                  node-version: 22.12.0
                   cache: npm
                   registry-url: https://registry.npmjs.org
 
@@ -50,6 +50,22 @@ jobs:
                       echo "::error::NPM_TOKEN repository secret is not set"
                       exit 1
                   fi
+
+            - name: Verify packed npm package
+              run: |
+                  set -euo pipefail
+                  tmp="$(mktemp -d)"
+                  trap 'rm -rf "$tmp"' EXIT
+                  npm pack --pack-destination "$tmp"
+                  tarball="$(find "$tmp" -maxdepth 1 -name '*.tgz' -print -quit)"
+                  tar -tzf "$tarball" | grep -qx 'package/Dockerfile'
+                  mkdir -p "$tmp/project"
+                  cd "$tmp/project"
+                  npm init -y
+                  npm install "$tarball"
+                  version="$(node -p "require('./node_modules/afk-agent/package.json').version")"
+                  ./node_modules/.bin/afk --version | grep -qx "$version"
+                  test -f node_modules/afk-agent/Dockerfile
 
             - name: Publish to npm
               run: npm publish --access public
