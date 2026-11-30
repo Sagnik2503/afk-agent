@@ -126,7 +126,12 @@ The container:
 - Applies resource and execution restrictions.
 - Is removed after execution.
 
-The intention is to give the agent access to the task workspace without exposing your entire development environment.
+The intention is to give the agent access to the task workspace while limiting what else on your machine it can reach.
+
+The Sandbox is not a complete security boundary. It mounts the repository's
+`.git` directory read-write so the agent can commit, which means a hostile or
+prompt-injected agent can write Git hooks, refs, or other Git state on the host.
+Run AFK Agent only with trusted models and repositories.
 
 ### 3. Bounded process execution
 
@@ -414,6 +419,10 @@ OpenCode state.
 Docker records container environment variables, so a forwarded key is visible to
 anyone who can run `docker inspect` on that machine. This is accepted for a
 single-user local tool.
+
+Forwarded keys share the Sandbox trust boundary: a hostile or prompt-injected
+agent can also write the repository's `.git` (see
+[Docker sandbox](#2-docker-sandbox)). Run only trusted models and repositories.
 
 ### Background runs
 
