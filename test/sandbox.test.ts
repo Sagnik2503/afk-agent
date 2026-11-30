@@ -6,6 +6,7 @@ import {
     readFile,
     rm,
     stat,
+    symlink,
     utimes,
     writeFile,
 } from "node:fs/promises";
@@ -572,6 +573,80 @@ describe("prepareSandboxImage project build ignore", () => {
 
         const stats = await stat(ignorePath);
         expect(stats.mtimeMs).toBe(old.getTime());
+    });
+
+    it("preserves existing per-Dockerfile exclusions when adding .afk/", async () => {
+        const { repo, dockerfile } = await makeProject();
+        await writeFile(join(repo, ".dockerignore"), "node_modules\n");
+        await writeFile(`${dockerfile}.dockerignore`, ".env\nsecrets/\n");
+        mockBuild();
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: dockerfile,
+            buildContext: repo,
+        });
+
+        const ignorePath = `${dockerfile}.dockerignore`;
+
+        await expect(readFile(ignorePath, "utf8")).resolves.toBe(
+            "node_modules\n.env\nsecrets/\n.afk/\n",
+        );
+
+        const old = new Date("2020-01-01T00:00:00Z");
+        await utimes(ignorePath, old, old);
+        mockBuild();
+
+        await prepareSandboxImage({
+            imageName: "afk-agent:project-abc",
+            dockerfilePath: dockerfile,
+            buildContext: repo,
+        });
+
+        const stats = await stat(ignorePath);
+        expect(stats.mtimeMs).toBe(old.getTime());
+    });
+
+    it("refuses to write through a symlinked per-Dockerfile ignore file", async () => {
+        const { repo, dockerfile } = await makeProject();
+        const outside = await mkdtemp(join(tmpdir(), "afk-ignore-target-"));
+        dirs.push(outside);
+        const target = join(outside, "host-file");
+        await writeFile(target, "host content\n");
+        await symlink(target, `${dockerfile}.dockerignore`);
+        mockBuild();
+
+        await expect(
+            prepareSandboxImage({
+                imageName: "afk-agent:project-abc",
+                dockerfilePath: dockerfile,
+                buildContext: repo,
+            }),
+        ).rejects.toThrow(/symlink/);
+
+        await expect(readFile(target, "utf8")).resolves.toBe("host content\n");
+    });
+
+    it("refuses to read a symlinked root .dockerignore", async () => {
+        const { repo, dockerfile } = await makeProject();
+        const outside = await mkdtemp(join(tmpdir(), "afk-ignore-root-"));
+        dirs.push(outside);
+        const target = join(outside, "host-file");
+        await writeFile(target, ".env\n");
+        await symlink(target, join(repo, ".dockerignore"));
+        mockBuild();
+
+        await expect(
+            prepareSandboxImage({
+                imageName: "afk-agent:project-abc",
+                dockerfilePath: dockerfile,
+                buildContext: repo,
+            }),
+        ).rejects.toThrow(/symlink/);
+
+        await expect(access(`${dockerfile}.dockerignore`)).rejects.toThrow(
+            /ENOENT/,
+        );
     });
 
     it("writes no per-Dockerfile ignore file for the Sandbox image", async () => {

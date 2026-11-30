@@ -1,7 +1,8 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { readRepoFile, writeRepoFile } from "../repo-file.js";
 import { taskWorktreePath } from "../worktree/manager.js";
 import {
     ChildProcess,
@@ -255,9 +256,8 @@ async function ensureProjectBuildIgnore(
     let rootContent = "";
 
     try {
-        rootContent = await readFile(
+        rootContent = await readRepoFile(
             path.join(buildContext, ".dockerignore"),
-            "utf8",
         );
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -273,23 +273,41 @@ async function ensureProjectBuildIgnore(
         return;
     }
 
-    const separator =
-        rootContent.length === 0 || rootContent.endsWith("\n") ? "" : "\n";
-    const desired = `${rootContent}${separator}.afk/\n`;
     const ignorePath = `${dockerfilePath}.dockerignore`;
 
     let existing: string | null = null;
 
     try {
-        existing = await readFile(ignorePath, "utf8");
+        existing = await readRepoFile(ignorePath);
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
             throw error;
         }
     }
 
+    const seen = new Set(rootContent.split("\n").map((line) => line.trim()));
+    const extra: string[] = [];
+
+    for (const line of (existing ?? "").split("\n")) {
+        const trimmed = line.trim();
+
+        if (trimmed !== "" && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            extra.push(line);
+        }
+    }
+
+    if (!seen.has(".afk/") && !seen.has(".afk")) {
+        extra.push(".afk/");
+    }
+
+    const separator =
+        rootContent.length === 0 || rootContent.endsWith("\n") ? "" : "\n";
+    const addition = extra.length > 0 ? `${extra.join("\n")}\n` : "";
+    const desired = `${rootContent}${separator}${addition}`;
+
     if (existing !== desired) {
-        await writeFile(ignorePath, desired);
+        await writeRepoFile(ignorePath, desired);
     }
 }
 

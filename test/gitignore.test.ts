@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureGitignoreEntry } from "../src/gitignore.js";
@@ -84,5 +84,20 @@ describe("ensureGitignoreEntry", () => {
         expect(await readFile(gitignorePath(repoPath), "utf8")).toBe(
             "node_modules/\n.afk\n",
         );
+    });
+
+    it("refuses to write through a symlinked .gitignore", async () => {
+        const repoPath = await makeRepo();
+        const outside = await mkdtemp(join(tmpdir(), "afk-gitignore-target-"));
+        repos.push(outside);
+        const target = join(outside, "host-file");
+        await writeFile(target, "host content\n");
+        await symlink(target, gitignorePath(repoPath));
+
+        await expect(ensureGitignoreEntry(repoPath, ".afk/")).rejects.toThrow(
+            /symlink/,
+        );
+
+        expect(await readFile(target, "utf8")).toBe("host content\n");
     });
 });

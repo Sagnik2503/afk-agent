@@ -1,5 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { readRepoFile, writeRepoFile } from "./repo-file.js";
 
 export async function ensureGitignoreEntry(
     repoPath: string,
@@ -10,7 +10,7 @@ export async function ensureGitignoreEntry(
     let content: string;
 
     try {
-        content = await readFile(filePath, "utf8");
+        content = await readRepoFile(filePath);
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
             throw error;
@@ -30,5 +30,5 @@ export async function ensureGitignoreEntry(
     const separator =
         content.length === 0 || content.endsWith("\n") ? "" : "\n";
 
-    await writeFile(filePath, `${content}${separator}${entry}\n`);
+    await writeRepoFile(filePath, `${content}${separator}${entry}\n`);
 }
