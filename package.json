@@ -2,7 +2,7 @@
     "$schema": "https://json.schemastore.org/package",
     "name": "afk-agent",
     "version": "0.1.0",
-    "description": "afk-agent",
+    "description": "Autonomous coding agent runner: give it a GitHub issue, get back a branch and pull request to review.",
     "license": "ISC",
     "author": "",
     "type": "module",
